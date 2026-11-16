@@ -1,0 +1,23 @@
+@startuml stany
+title Cykl życia atrakcji
+skinparam shadowing false
+
+[*] --> DRAFT : POST /api/attractions
+DRAFT --> ACTIVE : POST .../publish
+ACTIVE --> WITHDRAWN : POST .../withdraw
+WITHDRAWN --> ACTIVE : POST .../restore\n(nowy okres sprzedaży)
+
+DRAFT : szkic, nie można kupić
+ACTIVE : w sprzedaży
+WITHDRAWN : wycofana, nadal w katalogu
+
+note right of ACTIVE
+  Kupić można tylko tu,
+  i tylko w okresie sprzedaży.
+end note
+
+note right of WITHDRAWN
+  Nie usuwamy:
+  ktoś mógł już kupić.
+end note
+@enduml

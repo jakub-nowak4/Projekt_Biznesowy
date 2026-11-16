@@ -1,0 +1,34 @@
+@startuml sekwencja-zakupu
+title Zakup: POST /api/attractions/{id}/purchases
+skinparam shadowing false
+autonumber
+
+actor Klient
+participant "AttractionController" as C
+participant "CatalogService" as S
+participant "AttractionRepository" as R
+participant "Attraction" as A
+participant "ApiExceptionHandler" as H
+
+Klient -> C : POST {versionSeen, features, date}
+activate C
+C -> S : buy(id, versionSeen, features, date)
+S -> R : findById(id)
+alt brak atrakcji
+  R --> S : Optional.empty()
+  S --> H : AttractionNotFoundException
+  H --> Klient : 404 Not Found
+else atrakcja istnieje
+  R --> S : attraction
+  S -> A : buy(versionSeen, features, day)
+  alt nie w sprzedaży / stara wersja / zła cecha
+    A --> H : BusinessRuleException
+    H --> Klient : 409 Conflict + opis (ProblemDetail)
+  else wszystko OK
+    A --> S : Snapshot (kopia danych wersji)
+    S --> C : Snapshot
+    de    C --> Klient : 201 Created + SnapshotResponse ("paragon")
+  end
+end
+deactivate C
+@enduml

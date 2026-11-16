@@ -1,0 +1,85 @@
+### Scenariusz demo dla IntelliJ HTTP Client.
+### Uruchom aplikację, potem klikaj zielone strzałki po kolei od góry.
+
+### 0. Lista wszystkich atrakcji (3 przykładowe z SampleData)
+GET http://localhost:8080/api/attractions
+
+### 0b. Co można kupić 1 grudnia 2026 (dochodzi Jarmark)
+GET http://localhost:8080/api/attractions?sellableOn=2026-12-01
+
+### 1. Nowa atrakcja (status DRAFT, wersja 1)
+POST http://localhost:8080/api/attractions
+Content-Type: application/json
+
+{
+  "name": "Rejs po Wiśle",
+  "durationMinutes": 60,
+  "price": 50,
+  "features": { "język": ["PL", "EN"] },
+  "salesFrom": "2026-01-01"
+}
+
+> {% client.global.set("id", response.body.id); %}
+
+### 2. Zakup szkicu -> 409 (DRAFT)
+POST http://localhost:8080/api/attractions/{{id}}/purchases
+Content-Type: application/json
+
+{ "versionSeen": 1, "features": { "język": "PL" } }
+
+### 3. Publikacja -> ACTIVE
+POST http://localhost:8080/api/attractions/{{id}}/publish
+
+### 4. Anna kupuje wersję 1 -> 201 + "paragon" za 50.00
+POST http://localhost:8080/api/attractions/{{id}}/purchases
+Content-Type: application/json
+
+{ "versionSeen": 1, "features": { "język": "PL" } }
+
+### 5. Zmiana ceny -> powstaje wersja 2
+PUT http://localhost:8080/api/attractions/{{id}}/price
+Content-Type: application/json
+
+{ "price": 65 }
+
+### 6. Bartek kupuje wersję 1 z koszyka -> 409 "Oferta się zmieniła: cena 50.00 -> 65.00"
+POST http://localhost:8080/api/attractions/{{id}}/purchases
+Content-Type: application/json
+
+{ "versionSeen": 1, "features": { "język": "PL" } }
+
+### 7. Niedozwolony język -> 409
+POST http://localhost:8080/api/attractions/{{id}}/purchases
+Content-Type: application/json
+
+{ "versionSeen": 2, "features": { "język": "DE" } }
+
+### 8. Historia wersji: wersja 1 nadal istnieje
+GET http://localhost:8080/api/attractions/{{id}}/versions
+
+### 9. Wycofanie -> WITHDRAWN
+POST http://localhost:8080/api/attractions/{{id}}/withdraw
+
+### 10. Zakup wycofanej -> 409
+POST http://localhost:8080/api/attractions/{{id}}/purchases
+Content-Type: application/json
+
+{ "versionSeen": 2, "features": { "język": "PL" } }
+
+### 11. Przywrócenie z nowym okresem sprzedaży
+POST http://localhost:8080/api/attractions/{{id}}/restore
+Content-Type: application/json
+
+{ "salesFrom": "2027-06-01" }
+
+### 12. Zakup w czerwcu 2027 (data podana ręcznie) -> 201
+POST http://localhost:8080/api/attractions/{{id}}/purchases
+Content-Type: application/json
+
+{ "versionSeen": 2, "features": { "język": "EN" }, "date": "2027-06-15" }
+
+### 13. Błędne dane -> 400
+POST http://localhost:8080/api/attractions
+Content-Type: application/json
+
+{ "name": "", "durationMinutes": 60, "price": 10, "salesFrom": "2026-01-01" }

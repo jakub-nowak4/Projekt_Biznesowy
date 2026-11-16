@@ -1,0 +1,87 @@
+@startuml klasy-domena
+title Archetyp Product - klasy domeny (pakiet product.domain)
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+hide empty members
+
+class Attraction <<ProductType>> {
+  - id : AttractionId
+  - versions : List<Version>
+  - status : Status
+  - salesPeriod : SalesPeriod
+  + publish() : void
+  + withdraw() : void
+  + restore(newPeriod : SalesPeriod) : void
+  + changePrice(newPrice : BigDecimal) : Version
+  + isSellable(day : LocalDate) : boolean
+  + buy(versionSeen : int, chosen : Map<String,String>, day : LocalDate) : Snapshot
+  + current() : Version
+  + version(number : int) : Version
+  + versions() : List<Version>
+}
+
+class AttractionId <<ProductIdentifier>> {
+  + value : UUID
+  + {static} newId() : AttractionId
+}
+
+class Version <<record>> {
+  + number : int
+  + name : String
+  + duration : Duration
+  + price : BigDecimal
+  + features : List<FeatureType>
+  + {static} first(...) : Version
+  + withPrice(newPrice : BigDecimal) : Version
+  + validateChoice(chosen : Map<String,String>) : void
+}
+
+class FeatureType <<FeatureType>> {
+  + name : String
+  + allowedValues : Set<String>
+  + allows(value : String) : boolean
+}
+
+class SalesPeriod <<record>> {
+  + from : LocalDate
+  + to : LocalDate
+  + contains(day : LocalDate) : boolean
+}
+
+enum Status {
+  DRAFT
+  ACTIVE
+  WITHDRAWN
+}
+
+class Snapshot <<ProductInstance>> {
+  + attractionId : AttractionId
+  + version : int
+  + name : String
+  + price : BigDecimal
+  + chosenFeatures : Map<String,String>
+  + boughtOn : LocalDate
+}
+
+class BusinessRuleException <<exception>>
+
+Attraction "1" *-- "1" AttractionId : tożsamość
+Attraction "1" *-- "1..*" Version : wersje
+Attraction --> "1" Status
+Attraction --> "1" SalesPeriod
+Version "1" *-- "*" FeatureType : cechy
+Attraction ..> Snapshot : <<create>>
+Snapshot --> "1" AttractionId : wskazuje typ
+Attraction ..> BusinessRuleException : <<throws>>
+Version ..> BusinessRuleException : <<throws>>
+
+note bottom of Version
+  Niezmienna. Zmiana ceny
+  tworzy nową wersję.
+end note
+
+note bottom of Snapshot
+  "Paragon": kopia danych
+  z chwili zakupu.
+end note
+@enduml

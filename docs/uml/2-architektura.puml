@@ -1,0 +1,74 @@
+@startuml architektura
+title Architektura aplikacji Spring Boot (warstwy)
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+hide empty members
+
+package "product.api  (REST / JSON)" {
+  class AttractionController <<@RestController>> {
+    + list(sellableOn) : List<AttractionResponse>
+    + get(id) : AttractionResponse
+    + versions(id) : List<VersionResponse>
+    + create(request) : AttractionResponse
+    + publish(id) / withdraw(id) / restore(id, request)
+    + changePrice(id, request) : AttractionResponse
+    + buy(id, request) : SnapshotResponse
+  }
+  class AttractionDtos <<DTO>>
+  class ApiExceptionHandler <<@RestControllerAdvice>> {
+    {field} IllegalArgumentException : 400
+    {field} AttractionNotFoundException : 404
+    {field} BusinessRuleException : 409
+  }
+}
+
+package "product.service  (logika aplikacji)" {
+  class CatalogService <<@Service / ProductCatalog>> {
+    + findAll() / findSellableOn(day) / get(id)
+    + create(firstVersion, period) : Attraction
+    + publish / withdraw / restore / changePrice
+    + buy(id, versionSeen, features, day) : Snapshot
+  }
+  class AttractionNotFoundException <<exception>>
+}
+
+package "product.repository  (przechowywanie)" {
+  interface AttractionRepository {
+    + save(attraction)
+    + findById(id) : Optional<Attraction>
+    + findAll() : List<Attraction>
+  }
+  class InMemoryAttractionRepository <<@Repository>>
+}
+
+package "product.domain  (archetyp Product, czysta Java)" {
+  class Attraction <<ProductType>>
+  class Version
+  class Snapshot <<ProductInstance>>
+}
+
+package "config" {
+  class AppConfig <<@Configuration>> {
+    + clock() : Clock
+  }
+  class SampleData <<CommandLineRunner>>
+}
+
+AttractionController --> CatalogService
+AttractionController ..> AttractionDtos
+CatalogService --> AttractionRepository
+AttractionRepository <|.. InMemoryAttractionRepository
+InMemoryAttractionRepository o-- "*" Attraction
+CatalogService ..> Attraction : wywołuje reguły
+Attraction *-- Version
+Attraction ..> Snapshot
+CatalogService ..> AttractionNotFoundException
+SampleData --> CatalogService
+CatalogService --> AppConfig : Clock
+
+note right of AttractionRepository
+  Zamiana na bazę danych =
+  nowa implementacja tego
+  interfejsu (np. JPA).
+end note
+@enduml
