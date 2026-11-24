@@ -6,45 +6,68 @@ hide empty members
 
 package "product.api  (REST / JSON)" {
   class AttractionController <<@RestController>> {
-    + list(sellableOn) : List<AttractionResponse>
-    + get(id) : AttractionResponse
-    + versions(id) : List<VersionResponse>
-    + create(request) : AttractionResponse
-    + publish(id) / withdraw(id) / restore(id, request)
-    + changePrice(id, request) : AttractionResponse
+    /api/attractions
+    + list(sellableOn, offeredOn) / get / create
+    + publish / withdraw / restore / changeOffering
+    + versions / versionTree / newVersion / activate / changePrice
+    + relations(id) / suitability(group)
     + buy(id, request) : SnapshotResponse
   }
-  class AttractionDtos <<DTO>>
+  class RelationController <<@RestController>> {
+    /api/relations
+    + list / add / remove
+  }
+  class TripController <<@RestController>> {
+    /api/trips/purchases
+    + buy(request) : TripSnapshotResponse
+  }
+  class PackageController <<@RestController>> {
+    /api/packages
+    + list / get / create
+    + buy(id, request) : TripSnapshotResponse
+  }
+  class "AttractionDtos\nPurchaseDtos\nRelationDtos\nPackageDtos" as Dtos <<DTO>>
   class ApiExceptionHandler <<@RestControllerAdvice>> {
     {field} IllegalArgumentException : 400
-    {field} AttractionNotFoundException : 404
-    {field} BusinessRuleException : 409
+    {field} NotFoundException : 404
+    {field} BusinessRuleException : 409 + violations
   }
 }
 
 package "product.service  (logika aplikacji)" {
   class CatalogService <<@Service / ProductCatalog>> {
-    + findAll() / findSellableOn(day) / get(id)
-    + create(firstVersion, period) : Attraction
-    + publish / withdraw / restore / changePrice
-    + buy(id, versionSeen, features, day) : Snapshot
+    + findAll / findSellableOn / findOfferedOn / get
+    + create / publish / withdraw / restore / changeOffering
+    + changePrice / deriveVersion / activateVersion
+    + addRelation / removeRelation / relationsOf
+    + suitabilityFor(group, visitDate)
+    + buy(...) : Snapshot
+    + buyTrip(orders, group, date, package) : TripSnapshot
   }
-  class AttractionNotFoundException <<exception>>
+  class PackageService <<@Service>> {
+    + findAll / get / create
+    + buy(id, orders, group, date) : TripSnapshot
+  }
+  class NotFoundException <<exception>>
 }
 
 package "product.repository  (przechowywanie)" {
-  interface AttractionRepository {
-    + save(attraction)
-    + findById(id) : Optional<Attraction>
-    + findAll() : List<Attraction>
+  interface AttractionRepository
+  interface PackageRepository
+  interface RelationRepository {
+    + load() : AttractionRelations
+    + save(relations)
   }
   class InMemoryAttractionRepository <<@Repository>>
+  class InMemoryPackageRepository <<@Repository>>
+  class InMemoryRelationRepository <<@Repository>>
 }
 
 package "product.domain  (archetyp Product, czysta Java)" {
   class Attraction <<ProductType>>
-  class Version
-  class Snapshot <<ProductInstance>>
+  class TourPackage <<PackageType>>
+  class AttractionRelations
+  class Trip
 }
 
 package "config" {
@@ -55,20 +78,31 @@ package "config" {
 }
 
 AttractionController --> CatalogService
-AttractionController ..> AttractionDtos
+RelationController --> CatalogService
+TripController --> CatalogService
+PackageController --> PackageService
+PackageController --> CatalogService
+AttractionController ..> Dtos
+PackageController ..> Dtos
+PackageService --> CatalogService : buyTrip
+PackageService --> PackageRepository
 CatalogService --> AttractionRepository
+CatalogService --> RelationRepository
 AttractionRepository <|.. InMemoryAttractionRepository
-InMemoryAttractionRepository o-- "*" Attraction
-CatalogService ..> Attraction : wywołuje reguły
-Attraction *-- Version
-Attraction ..> Snapshot
-CatalogService ..> AttractionNotFoundException
+PackageRepository <|.. InMemoryPackageRepository
+RelationRepository <|.. InMemoryRelationRepository
+CatalogService ..> Trip : wywołuje reguły
+CatalogService ..> Attraction
+CatalogService ..> AttractionRelations
+PackageService ..> TourPackage
+CatalogService ..> NotFoundException
 SampleData --> CatalogService
+SampleData --> PackageService
 CatalogService --> AppConfig : Clock
 
-note right of AttractionRepository
+note right of RelationRepository
   Zamiana na bazę danych =
-  nowa implementacja tego
-  interfejsu (np. JPA).
+  nowe implementacje interfejsów
+  repozytoriów (np. JPA).
 end note
 @enduml

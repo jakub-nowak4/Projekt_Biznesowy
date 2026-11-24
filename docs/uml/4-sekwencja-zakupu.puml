@@ -1,34 +1,58 @@
 @startuml sekwencja-zakupu
-title Zakup: POST /api/attractions/{id}/purchases
+title Zakup pakietu: POST /api/packages/{id}/purchases
 skinparam shadowing false
 autonumber
 
 actor Klient
-participant "AttractionController" as C
+participant "PackageController" as C
+participant "PackageService" as P
 participant "CatalogService" as S
-participant "AttractionRepository" as R
+participant "Trip" as T
+participant "TourPackage" as K
+participant "AttractionRelations" as R
 participant "Attraction" as A
 participant "ApiExceptionHandler" as H
 
-Klient -> C : POST {versionSeen, features, date}
+Klient -> C : POST {items[], group, purchaseDate}
 activate C
-C -> S : buy(id, versionSeen, features, date)
-S -> R : findById(id)
-alt brak atrakcji
-  R --> S : Optional.empty()
-  S --> H : AttractionNotFoundException
-  H --> Klient : 404 Not Found
-else atrakcja istnieje
-  R --> S : attraction
-  S -> A : buy(versionSeen, features, day)
-  alt nie w sprzedaży / stara wersja / zła cecha
-    A --> H : BusinessRuleException
-    H --> Klient : 409 Conflict + opis (ProblemDetail)
+C -> P : buy(packageId, orders, group, date)
+P -> S : buyTrip(orders, group, date, package)
+note right of S : wczytuje atrakcje\nz repozytorium
+S -> T : buy(items, group, date, relations, package)
+T -> K : checkSelection(ids)
+note right of K : grupy składników\n(min / max)
+T -> R : checkSelection(ids)
+note right of R : WYMAGA (asymetryczna),\nWYKLUCZA
+alt zły skład wycieczki
+  T --> H : BusinessRuleException(violations)
+  H --> Klient : 409 Conflict + violations
+else skład OK
+  loop każda pozycja
+    T -> A : buy(versionSeen, features, group,\npurchaseDate, visitDate, startTime)
+    note right of A
+      status i okres sprzedaży (data zakupu)
+      okres oferowania (data wizyty, godziny)
+      wersja z koszyka, cechy
+      wymagania wersji vs możliwości grupy
+    end note
+    A --> T : Snapshot
+  end
+  T -> T : plan dnia: nakładanie się,\ndzienny limit grupy
+  alt naruszenia
+    T --> H : BusinessRuleException(violations)
+    H --> Klient : 409 Conflict + violations
   else wszystko OK
-    A --> S : Snapshot (kopia danych wersji)
-    S --> C : Snapshot
-    de    C --> Klient : 201 Created + SnapshotResponse ("paragon")
+    T --> S : TripSnapshot (rabat pakietu)
+    de    S --> P : TripSnapshot
+    P --> C : TripSnapshot
+    C --> Klient : 201 Created + TripSnapshotResponse ("paragon")
   end
 end
 deactivate C
+
+note over Klient, H
+  Zakup jednej atrakcji (POST /api/attractions/{id}/purchases)
+  przechodzi tę samą ścieżkę jako wycieczka z jedną pozycją,
+  bez pakietu – dlatego relacja WYMAGA działa także tam.
+end note
 @enduml

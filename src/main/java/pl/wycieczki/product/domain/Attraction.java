@@ -2,6 +2,7 @@ package pl.wycieczki.product.domain;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -9,25 +10,30 @@ import java.util.Objects;
 
 /**
  * [Archetyp: ProductType] Opis tego, CO sprzedajemy, np. "Wawel z przewodnikiem".
- * Jedna w katalogu. Trzyma wersje, status i okres sprzedaży oraz pilnuje wszystkich reguł.
+ * Jedna w katalogu. Trzyma drzewo wersji, status, okres sprzedaży i okres oferowania
+ * oraz pilnuje wszystkich reguł dotyczących pojedynczej atrakcji.
+ * Reguły MIĘDZY atrakcjami (relacje, pakiety, plan dnia) są w {@link Trip}.
  *
  * Czysta Java, bez Springa: tu jest cała logika archetypu.
  */
 public class Attraction {
 
     private final AttractionId id;
-    private final List<Version> versions = new ArrayList<>();
+    private final VersionTree versions;
     private Status status = Status.DRAFT;
     private SalesPeriod salesPeriod;
+    private OfferingPeriod offering;
 
     public Attraction(Version firstVersion, SalesPeriod salesPeriod) {
-        Objects.requireNonNull(firstVersion, "Pierwsza wersja jest wymagana");
-        if (firstVersion.number() != 1) {
-            throw new IllegalArgumentException("Pierwsza wersja musi mieć numer 1");
-        }
+        this(firstVersion, salesPeriod, OfferingPeriod.always());
+    }
+
+    public Attraction(Version firstVersion, SalesPeriod salesPeriod, OfferingPeriod offering) {
         this.id = AttractionId.newId();
-        this.versions.add(firstVersion);
+        this.versions = new VersionTree(firstVersion);
         this.salesPeriod = Objects.requireNonNull(salesPeriod, "Okres sprzedaży jest wymagany");
+        this.offering = Objects.requireNonNull(offering, "Okres oferowania jest wymagany");
+        requireFits(offering, firstVersion);
     }
 
     // ---------------------------------------------------------------- cykl życia
@@ -48,39 +54,106 @@ public class Attraction {
         status = Status.ACTIVE;
     }
 
-    // ---------------------------------------------------------------- wersje
+    // ---------------------------------------------------------------- wersje (drzewo)
 
-    /** Zmiana ceny tworzy nową wersję. Poprzednie zostają bez zmian. */
+    /** Zmiana ceny = nowa wersja-dziecko bieżącej wersji, od razu bieżąca. Poprzednie zostają bez zmian. */
     public Version changePrice(BigDecimal newPrice) {
-        Version next = current().withPrice(newPrice);
-        require(next.price().compareTo(current().price()) != 0, "Nowa cena jest taka sama jak obecna");
-        versions.add(next);
+        Version current = current();
+        Version probe = current.derive(current.number() + 1, VersionChanges.price(newPrice)); // tylko walidacja ceny
+        require(probe.price().compareTo(current.price()) != 0, "Nowa cena jest taka sama jak obecna");
+        return deriveVersion(current.number(), VersionChanges.price(newPrice), true);
+    }
+
+    /**
+     * Nowa gałąź w drzewie wersji: wersja-dziecko DOWOLNEJ wersji (nie tylko bieżącej).
+     *
+     * @param baseNumber wersja, z której wychodzimy
+     * @param changes    co się zmienia (null w polu = dziedziczone)
+     * @param activate   czy od razu sprzedawać nową wersję
+     */
+    public Version deriveVersion(int baseNumber, VersionChanges changes, boolean activate) {
+        Version base = versions.get(baseNumber);
+        requireFits(offering, base.derive(base.number() + 1, changes)); // sprawdź przed dodaniem do drzewa
+        Version next = versions.derive(baseNumber, changes);
+        if (activate) {
+            versions.activate(next.number());
+        }
         return next;
+    }
+
+    /** Przełącza sprzedaż na inną wersję z drzewa, np. powrót do starszej gałęzi. */
+    public void activateVersion(int number) {
+        requireFits(offering, versions.get(number));
+        versions.activate(number);
+    }
+
+    // ---------------------------------------------------------------- oferowanie
+
+    /** Zmiana okresu oferowania (dat, dni, godzin). Bieżąca wersja musi się zmieścić w godzinach. */
+    public void changeOffering(OfferingPeriod newOffering) {
+        Objects.requireNonNull(newOffering, "Okres oferowania jest wymagany");
+        requireFits(newOffering, current());
+        offering = newOffering;
+    }
+
+    public boolean isOfferedOn(LocalDate day) {
+        return offering.isOfferedOn(day);
     }
 
     // ---------------------------------------------------------------- sprzedaż
 
+    /** Czy można KUPIĆ bilet danego dnia (status + okres sprzedaży). */
     public boolean isSellable(LocalDate day) {
         return status == Status.ACTIVE && salesPeriod.contains(day);
     }
 
     /**
-     * Zakup. Zwraca migawkę ("paragon").
+     * Czy atrakcja pasuje do grupy (wymagania bieżącej wersji vs możliwości grupy)
+     * i, jeśli podano datę, czy odbywa się tego dnia.
      *
-     * @param versionSeen wersja, którą klient widział, np. w koszyku
-     * @param chosen      wybrane cechy, np. {"język": "PL"}
-     * @param day         dzień zakupu
+     * @return lista problemów, pusta = pasuje
      */
-    public Snapshot buy(int versionSeen, Map<String, String> chosen, LocalDate day) {
-        require(isSellable(day), "Nie można kupić: status " + status + ", sprzedaż " + salesPeriod
-                + ", dzień zakupu " + day);
-        Version seen = version(versionSeen);
+    public List<String> suitabilityProblems(VisitorGroup group, LocalDate visitDate) {
+        List<String> problems = new ArrayList<>();
+        if (visitDate != null) {
+            problems.addAll(offering.check(visitDate, null, current().duration()));
+        }
+        problems.addAll(current().checkGroup(group));
+        return problems;
+    }
+
+    /**
+     * Zakup dla grupy. Zwraca migawkę ("paragon").
+     *
+     * @param versionSeen  wersja, którą klient widział, np. w koszyku
+     * @param chosen       wybrane cechy, np. {"język": "PL"}
+     * @param group        grupa zwiedzająca (cena jest za osobę)
+     * @param purchaseDate dzień ZAKUPU – sprawdzany z okresem sprzedaży
+     * @param visitDate    dzień WIZYTY – sprawdzany z okresem oferowania
+     * @param startTime    godzina rozpoczęcia (opcjonalna) – zwiedzanie musi się zmieścić w godzinach otwarcia
+     */
+    public Snapshot buy(int versionSeen, Map<String, String> chosen, VisitorGroup group,
+                        LocalDate purchaseDate, LocalDate visitDate, LocalTime startTime) {
+        Objects.requireNonNull(group, "Grupa zwiedzająca jest wymagana");
+        Objects.requireNonNull(purchaseDate, "Data zakupu jest wymagana");
+        Objects.requireNonNull(visitDate, "Data wizyty jest wymagana");
+        require(isSellable(purchaseDate), "Nie można kupić: status " + status + ", sprzedaż " + salesPeriod
+                + ", dzień zakupu " + purchaseDate);
+        require(!visitDate.isBefore(purchaseDate), "Data wizyty " + visitDate + " jest przed datą zakupu " + purchaseDate);
+
+        Version seen = versions.get(versionSeen);
         Version current = current();
         require(seen.number() == current.number(), "Oferta się zmieniła: cena " + seen.price()
                 + " -> " + current.price() + " (aktualna wersja " + current.number() + ")");
         current.validateChoice(chosen);
-        return new Snapshot(id, current.number(), current.name(), current.price(),
-                chosen == null ? Map.of() : chosen, day);
+
+        List<String> problems = new ArrayList<>(offering.check(visitDate, startTime, current.duration()));
+        problems.addAll(current.checkGroup(group));
+        BusinessRuleException.throwIfAny(problems);
+
+        BigDecimal total = current.price().multiply(BigDecimal.valueOf(group.size()));
+        return new Snapshot(id, current.number(), current.name(), current.price(), group.size(), total,
+                chosen == null ? Map.of() : chosen, purchaseDate, visitDate, startTime, current.duration());
     }
 
     // ---------------------------------------------------------------- odczyt
@@ -91,15 +164,26 @@ public class Attraction {
 
     public SalesPeriod salesPeriod() { return salesPeriod; }
 
-    public Version current() { return versions.getLast(); }
+    public OfferingPeriod offering() { return offering; }
 
-    public List<Version> versions() { return List.copyOf(versions); }
+    public Version current() { return versions.current(); }
 
-    public Version version(int number) {
-        if (number < 1 || number > versions.size()) {
-            throw new IllegalArgumentException("Atrakcja nie ma wersji " + number);
+    /** Wszystkie wersje w kolejności numerów (płasko). Strukturę drzewa daje {@link #versionTree()}. */
+    public List<Version> versions() { return versions.all(); }
+
+    public VersionTree versionTree() { return versions; }
+
+    public Version version(int number) { return versions.get(number); }
+
+    public String name() { return current().name(); }
+
+    // ---------------------------------------------------------------- pomocnicze
+
+    private static void requireFits(OfferingPeriod offering, Version version) {
+        if (!offering.fits(version.duration())) {
+            throw new BusinessRuleException("Czas trwania " + Texts.duration(version.duration())
+                    + " nie mieści się w godzinach otwarcia " + offering.opensAt() + "–" + offering.closesAt());
         }
-        return versions.get(number - 1);
     }
 
     private static void require(boolean condition, String message) {

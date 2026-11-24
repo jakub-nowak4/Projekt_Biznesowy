@@ -3,8 +3,12 @@ package pl.wycieczki.product.domain;
 import java.time.LocalDate;
 
 /**
- * Okres, w którym atrakcję można KUPIĆ. Przedział [from, to): dzień "to" już się nie liczy.
+ * Okres SPRZEDAŻY: kiedy można KUPIĆ bilet. Przedział [from, to): dzień "to" już się nie liczy.
  * to == null oznacza sprzedaż bezterminową.
+ * <p>
+ * Nie mylić z {@link OfferingPeriod} (kiedy atrakcja się ODBYWA) ani z czasem trwania
+ * w {@link Version#duration()} (jak długo trwa jedno zwiedzanie). Przykład: park linowy
+ * sprzedaje bilety od stycznia, ale działa dopiero od kwietnia.
  */
 public record SalesPeriod(LocalDate from, LocalDate to) {
 

@@ -1,11 +1,27 @@
 ### Scenariusz demo dla IntelliJ HTTP Client.
 ### Uruchom aplikację, potem klikaj zielone strzałki po kolei od góry.
+### Daty zakupu są podane ręcznie (purchaseDate), żeby scenariusz działał niezależnie od dzisiejszej daty.
 
-### 0. Lista wszystkich atrakcji (3 przykładowe z SampleData)
+### 0. Lista wszystkich atrakcji (dane przykładowe z SampleData) – zapamiętujemy ich ID
 GET http://localhost:8080/api/attractions
 
-### 0b. Co można kupić 1 grudnia 2026 (dochodzi Jarmark)
+> {%
+    const byName = name => response.body.find(a => a.current.name === name).id;
+    client.global.set("wawel", byName("Wawel z przewodnikiem"));
+    client.global.set("jarmark", byName("Jarmark świąteczny"));
+    client.global.set("kopalnia", byName("Kopalnia Soli Wieliczka"));
+    client.global.set("kolacja", byName("Kolacja w Komnacie Solnej"));
+    client.global.set("park", byName("Park linowy"));
+%}
+
+### 0b. Co można KUPIĆ 1 grudnia 2026 (okres sprzedaży)
 GET http://localhost:8080/api/attractions?sellableOn=2026-12-01
+
+### 0c. Co się ODBYWA w poniedziałek 30 listopada 2026 (okres oferowania: Wawel nieczynny w poniedziałki)
+GET http://localhost:8080/api/attractions?offeredOn=2026-11-30
+
+
+### ================================================================ A. Cykl życia i drzewo wersji
 
 ### 1. Nowa atrakcja (status DRAFT, wersja 1)
 POST http://localhost:8080/api/attractions
@@ -16,7 +32,9 @@ Content-Type: application/json
   "durationMinutes": 60,
   "price": 50,
   "features": { "język": ["PL", "EN"] },
-  "salesFrom": "2026-01-01"
+  "salesFrom": "2026-01-01",
+  "offering": { "opensAt": "09:00", "closesAt": "20:00" },
+  "requirements": { "minGroupSize": 1, "maxGroupSize": 20 }
 }
 
 > {% client.global.set("id", response.body.id); %}
@@ -25,18 +43,25 @@ Content-Type: application/json
 POST http://localhost:8080/api/attractions/{{id}}/purchases
 Content-Type: application/json
 
-{ "versionSeen": 1, "features": { "język": "PL" } }
+{ "versionSeen": 1, "features": { "język": "PL" }, "group": { "participants": [{ "age": 30 }] }, "purchaseDate": "2026-12-01" }
 
 ### 3. Publikacja -> ACTIVE
 POST http://localhost:8080/api/attractions/{{id}}/publish
 
-### 4. Anna kupuje wersję 1 -> 201 + "paragon" za 50.00
+### 4. Anna z mężem kupują wersję 1 -> 201 + "paragon": 2 × 50.00 = 100.00
 POST http://localhost:8080/api/attractions/{{id}}/purchases
 Content-Type: application/json
 
-{ "versionSeen": 1, "features": { "język": "PL" } }
+{
+  "versionSeen": 1,
+  "features": { "język": "PL" },
+  "group": { "participants": [{ "age": 34 }, { "age": 36 }] },
+  "purchaseDate": "2026-12-01",
+  "visitDate": "2026-12-05",
+  "startTime": "12:00"
+}
 
-### 5. Zmiana ceny -> powstaje wersja 2
+### 5. Zmiana ceny -> powstaje wersja 2 (dziecko wersji 1)
 PUT http://localhost:8080/api/attractions/{{id}}/price
 Content-Type: application/json
 
@@ -46,40 +71,227 @@ Content-Type: application/json
 POST http://localhost:8080/api/attractions/{{id}}/purchases
 Content-Type: application/json
 
-{ "versionSeen": 1, "features": { "język": "PL" } }
+{ "versionSeen": 1, "features": { "język": "PL" }, "group": { "participants": [{ "age": 25 }] }, "purchaseDate": "2026-12-01" }
 
 ### 7. Niedozwolony język -> 409
 POST http://localhost:8080/api/attractions/{{id}}/purchases
 Content-Type: application/json
 
-{ "versionSeen": 2, "features": { "język": "DE" } }
+{ "versionSeen": 2, "features": { "język": "DE" }, "group": { "participants": [{ "age": 25 }] }, "purchaseDate": "2026-12-01" }
 
-### 8. Historia wersji: wersja 1 nadal istnieje
+### 8. Nowa GAŁĄŹ z wersji 1 (nie z bieżącej 2): wariant zimowy, krótszy i tańszy, jeszcze nieaktywny -> wersja 3
+POST http://localhost:8080/api/attractions/{{id}}/versions
+Content-Type: application/json
+
+{ "basedOn": 1, "name": "Rejs po Wiśle – wariant zimowy", "durationMinutes": 45, "price": 40, "activate": false }
+
+### 9. Podwyżka wariantu zimowego -> wersja 4 (dziecko wersji 3)
+POST http://localhost:8080/api/attractions/{{id}}/versions
+Content-Type: application/json
+
+{ "basedOn": 3, "price": 45, "activate": false }
+
+### 10. Drzewo wersji: 1 -> [2, 3 -> [4]], bieżąca nadal 2
+GET http://localhost:8080/api/attractions/{{id}}/versions/tree
+
+### 11. Te same wersje płasko (każda z polem parent i current)
 GET http://localhost:8080/api/attractions/{{id}}/versions
 
-### 9. Wycofanie -> WITHDRAWN
-POST http://localhost:8080/api/attractions/{{id}}/withdraw
+### 12. Przełączenie sprzedaży na wersję 4 (wariant zimowy)
+POST http://localhost:8080/api/attractions/{{id}}/versions/4/activate
 
-### 10. Zakup wycofanej -> 409
+### 13. Zakup wersji 4 -> 45.00 za osobę, 45 minut
 POST http://localhost:8080/api/attractions/{{id}}/purchases
 Content-Type: application/json
 
-{ "versionSeen": 2, "features": { "język": "PL" } }
+{ "versionSeen": 4, "features": { "język": "EN" }, "group": { "participants": [{ "age": 25 }] }, "purchaseDate": "2026-12-01" }
 
-### 11. Przywrócenie z nowym okresem sprzedaży
+### 14. Wycofanie -> WITHDRAWN
+POST http://localhost:8080/api/attractions/{{id}}/withdraw
+
+### 15. Zakup wycofanej -> 409
+POST http://localhost:8080/api/attractions/{{id}}/purchases
+Content-Type: application/json
+
+{ "versionSeen": 4, "features": { "język": "PL" }, "group": { "participants": [{ "age": 25 }] }, "purchaseDate": "2026-12-01" }
+
+### 16. Przywrócenie z nowym okresem sprzedaży
 POST http://localhost:8080/api/attractions/{{id}}/restore
 Content-Type: application/json
 
 { "salesFrom": "2027-06-01" }
 
-### 12. Zakup w czerwcu 2027 (data podana ręcznie) -> 201
-POST http://localhost:8080/api/attractions/{{id}}/purchases
-Content-Type: application/json
-
-{ "versionSeen": 2, "features": { "język": "EN" }, "date": "2027-06-15" }
-
-### 13. Błędne dane -> 400
+### 17. Błędne dane -> 400
 POST http://localhost:8080/api/attractions
 Content-Type: application/json
 
 { "name": "", "durationMinutes": 60, "price": 10, "salesFrom": "2026-01-01" }
+
+
+### ================================================================ B. Czas trwania vs oferowanie vs sprzedaż
+
+### 18. Park linowy: bilety w sprzedaży od 2026, ale park działa od kwietnia 2027 -> 409 "nie odbywa się"
+POST http://localhost:8080/api/attractions/{{park}}/purchases
+Content-Type: application/json
+
+{ "versionSeen": 1, "group": { "participants": [{ "age": 30, "heightCm": 180 }] }, "purchaseDate": "2026-12-01", "visitDate": "2026-12-01" }
+
+### 19. Ten sam bilet kupiony w grudniu na maj, start 18:00 + 2 h > zamknięcie 19:00 -> 409
+POST http://localhost:8080/api/attractions/{{park}}/purchases
+Content-Type: application/json
+
+{ "versionSeen": 1, "group": { "participants": [{ "age": 30, "heightCm": 180 }] }, "purchaseDate": "2026-12-01", "visitDate": "2027-05-05", "startTime": "18:00" }
+
+### 20. Start 10:00 -> 201: boughtOn 2026-12-01, visitDate 2027-05-05, 10:00–12:00
+POST http://localhost:8080/api/attractions/{{park}}/purchases
+Content-Type: application/json
+
+{ "versionSeen": 1, "group": { "participants": [{ "age": 30, "heightCm": 180 }] }, "purchaseDate": "2026-12-01", "visitDate": "2027-05-05", "startTime": "10:00" }
+
+
+### ================================================================ C. Możliwości grupy vs wymagania atrakcji
+
+### 21. Co pasuje rodzinie: dziecko 7 lat (122 cm), babcia na wózku, max 5 h zwiedzania dziennie
+POST http://localhost:8080/api/attractions/suitability
+Content-Type: application/json
+
+{
+  "group": {
+    "participants": [
+      { "age": 40, "heightCm": 180 },
+      { "age": 38, "heightCm": 165 },
+      { "age": 7, "heightCm": 122 },
+      { "age": 70, "heightCm": 160, "needs": ["WHEELCHAIR"] }
+    ],
+    "maxDailyMinutes": 300
+  },
+  "visitDate": "2026-12-04"
+}
+
+### 22. Park linowy w maju dla tej rodziny -> 409 z listą WSZYSTKICH naruszeń (pole "violations")
+POST http://localhost:8080/api/attractions/{{park}}/purchases
+Content-Type: application/json
+
+{
+  "versionSeen": 1,
+  "group": {
+    "participants": [
+      { "age": 40, "heightCm": 180 },
+      { "age": 7, "heightCm": 122 },
+      { "age": 70, "heightCm": 160, "needs": ["WHEELCHAIR"] }
+    ]
+  },
+  "purchaseDate": "2026-12-01",
+  "visitDate": "2027-05-05"
+}
+
+### 23. Kopalnia: same dzieci bez dorosłego -> 409 "tylko pod opieką dorosłego"
+POST http://localhost:8080/api/attractions/{{kopalnia}}/purchases
+Content-Type: application/json
+
+{ "versionSeen": 1, "features": { "język": "PL" }, "group": { "participants": [{ "age": 15 }, { "age": 14 }] }, "purchaseDate": "2026-12-01" }
+
+
+### ================================================================ D. Relacje między atrakcjami (asymetryczna "wymaga")
+
+### 24. Wszystkie relacje: Kolacja WYMAGA Kopalni, Wawel UZUPEŁNIA SIĘ z Jarmarkiem
+GET http://localhost:8080/api/relations
+
+### 25. Relacje od strony kolacji: "wymaga: Kopalnia Soli Wieliczka" (OUTGOING)
+GET http://localhost:8080/api/attractions/{{kolacja}}/relations
+
+### 26. Relacje od strony kopalni: "jest wymagana przez: Kolacja…" (INCOMING) – to ta sama relacja, inny kierunek
+GET http://localhost:8080/api/attractions/{{kopalnia}}/relations
+
+### 27. Kolacja kupiona sama -> 409 "wymaga: Kopalnia Soli Wieliczka"
+POST http://localhost:8080/api/attractions/{{kolacja}}/purchases
+Content-Type: application/json
+
+{ "versionSeen": 1, "group": { "participants": [{ "age": 30 }, { "age": 31 }] }, "purchaseDate": "2026-12-01", "visitDate": "2026-12-04" }
+
+### 28. Kopalnia kupiona sama -> 201 (zależność jest ASYMETRYCZNA: kopalnia nie wymaga kolacji)
+POST http://localhost:8080/api/attractions/{{kopalnia}}/purchases
+Content-Type: application/json
+
+{ "versionSeen": 1, "features": { "język": "PL" }, "group": { "participants": [{ "age": 30 }, { "age": 31 }] }, "purchaseDate": "2026-12-01", "visitDate": "2026-12-04" }
+
+### 29. Kopalnia + kolacja jako wycieczka (bez pakietu, bez rabatu) -> 201
+POST http://localhost:8080/api/trips/purchases
+Content-Type: application/json
+
+{
+  "items": [
+    { "attractionId": "{{kopalnia}}", "versionSeen": 1, "features": { "język": "PL" }, "visitDate": "2026-12-04", "startTime": "14:00" },
+    { "attractionId": "{{kolacja}}", "versionSeen": 1, "visitDate": "2026-12-04", "startTime": "18:30" }
+  ],
+  "group": { "participants": [{ "age": 30 }, { "age": 31 }] },
+  "purchaseDate": "2026-12-01"
+}
+
+### 30. Sprzeczna relacja: kopalnia wyklucza kolację, choć kolacja jej wymaga -> 409 "Sprzeczne relacje"
+POST http://localhost:8080/api/relations
+Content-Type: application/json
+
+{ "from": "{{kopalnia}}", "to": "{{kolacja}}", "type": "EXCLUDES" }
+
+
+### ================================================================ E. Pakiety wycieczek
+
+### 31. Pakiety: "Kraków w jeden dzień" – Zwiedzanie (Wawel), Popołudnie (Kopalnia | Jarmark), Wieczór (Kolacja, opcja), -10%
+GET http://localhost:8080/api/packages
+
+> {% client.global.set("pakiet", response.body[0].id); %}
+
+### 32. Jarmark + Kolacja -> 409 (kolacja wymaga kopalni – relacja działa też w pakiecie)
+POST http://localhost:8080/api/packages/{{pakiet}}/purchases
+Content-Type: application/json
+
+{
+  "items": [
+    { "attractionId": "{{wawel}}", "versionSeen": 1, "features": { "język": "PL" }, "visitDate": "2026-12-04", "startTime": "09:30" },
+    { "attractionId": "{{jarmark}}", "versionSeen": 1, "visitDate": "2026-12-04", "startTime": "13:00" },
+    { "attractionId": "{{kolacja}}", "versionSeen": 1, "visitDate": "2026-12-04", "startTime": "18:30" }
+  ],
+  "group": { "participants": [{ "age": 30 }, { "age": 31 }] },
+  "purchaseDate": "2026-12-01"
+}
+
+### 33. Bez wyboru z grupy "Popołudnie" -> 409 "wybierz co najmniej 1"
+POST http://localhost:8080/api/packages/{{pakiet}}/purchases
+Content-Type: application/json
+
+{
+  "items": [
+    { "attractionId": "{{wawel}}", "versionSeen": 1, "features": { "język": "PL" }, "visitDate": "2026-12-04" }
+  ],
+  "group": { "participants": [{ "age": 30 }] },
+  "purchaseDate": "2026-12-01"
+}
+
+### 34. Grupa może zwiedzać najwyżej 6 h dziennie, a pakiet trwa 7 h 30 min -> 409
+POST http://localhost:8080/api/packages/{{pakiet}}/purchases
+Content-Type: application/json
+
+{
+  "items": [
+    { "attractionId": "{{wawel}}", "versionSeen": 1, "features": { "język": "PL" }, "visitDate": "2026-12-04", "startTime": "09:30" },
+    { "attractionId": "{{kopalnia}}", "versionSeen": 1, "features": { "język": "PL" }, "visitDate": "2026-12-04", "startTime": "12:30" },
+    { "attractionId": "{{kolacja}}", "versionSeen": 1, "visitDate": "2026-12-04", "startTime": "18:30" }
+  ],
+  "group": { "participants": [{ "age": 30 }, { "age": 31 }], "maxDailyMinutes": 360 },
+  "purchaseDate": "2026-12-01"
+}
+
+### 35. Wawel 9:30 + Kopalnia 12:30 + Kolacja 18:30 -> 201: (120 + 150 + 220) × 2 = 980, -10% = 882
+POST http://localhost:8080/api/packages/{{pakiet}}/purchases
+Content-Type: application/json
+
+{
+  "items": [
+    { "attractionId": "{{wawel}}", "versionSeen": 1, "features": { "język": "PL" }, "visitDate": "2026-12-04", "startTime": "09:30" },
+    { "attractionId": "{{kopalnia}}", "versionSeen": 1, "features": { "język": "PL" }, "visitDate": "2026-12-04", "startTime": "12:30" },
+    { "attractionId": "{{kolacja}}", "versionSeen": 1, "visitDate": "2026-12-04", "startTime": "18:30" }
+  ],
+  "group": { "participants": [{ "age": 30 }, { "age": 31 }] },
+  "purchaseDate": "2026-12-01"
+}

@@ -2,86 +2,251 @@
 title Archetyp Product - klasy domeny (pakiet product.domain)
 skinparam classAttributeIconSize 0
 skinparam shadowing false
+skinparam packageStyle rectangle
 hide empty members
 
-class Attraction <<ProductType>> {
-  - id : AttractionId
-  - versions : List<Version>
-  - status : Status
-  - salesPeriod : SalesPeriod
-  + publish() : void
-  + withdraw() : void
-  + restore(newPeriod : SalesPeriod) : void
-  + changePrice(newPrice : BigDecimal) : Version
-  + isSellable(day : LocalDate) : boolean
-  + buy(versionSeen : int, chosen : Map<String,String>, day : LocalDate) : Snapshot
-  + current() : Version
-  + version(number : int) : Version
-  + versions() : List<Version>
+package "Atrakcja i wersje" {
+  class Attraction <<ProductType>> {
+    - id : AttractionId
+    - versions : VersionTree
+    - status : Status
+    - salesPeriod : SalesPeriod
+    - offering : OfferingPeriod
+    + publish() / withdraw() / restore(period)
+    + changePrice(newPrice) : Version
+    + deriveVersion(base : int, changes, activate) : Version
+    + activateVersion(number : int)
+    + changeOffering(offering)
+    + isSellable(day) : boolean
+    + isOfferedOn(day) : boolean
+    + suitabilityProblems(group, visitDate) : List<String>
+    + buy(versionSeen, features, group, purchaseDate, visitDate, startTime) : Snapshot
+  }
+
+  class AttractionId <<ProductIdentifier>> {
+    + value : UUID
+  }
+
+  class VersionTree {
+    - versions : TreeMap<Integer, Version>
+    - currentNumber : int
+    + derive(base : int, changes) : Version
+    + activate(number : int)
+    + current() / root() / get(number)
+    + children(number) : List<Version>
+    + lineage(number) : List<Version>
+  }
+
+  class Version <<record>> {
+    + number : int
+    + parent : Integer
+    + name : String
+    + duration : Duration
+    + price : BigDecimal
+    + features : List<FeatureType>
+    + requirements : List<Requirement>
+    + derive(newNumber, changes) : Version
+    + validateChoice(chosen)
+    + checkGroup(group) : List<String>
+  }
+
+  class VersionChanges <<record>> {
+    name / duration / price /
+    features / requirements
+    (null = bez zmian)
+  }
+
+  class FeatureType <<FeatureType>> {
+    + name : String
+    + allowedValues : Set<String>
+  }
+
+  enum Status {
+    DRAFT
+    ACTIVE
+    WITHDRAWN
+  }
 }
 
-class AttractionId <<ProductIdentifier>> {
-  + value : UUID
-  + {static} newId() : AttractionId
+package "Czas" {
+  class SalesPeriod <<record>> {
+    + from : LocalDate
+    + to : LocalDate
+    + contains(purchaseDay) : boolean
+  }
+
+  class OfferingPeriod <<record>> {
+    + from : LocalDate
+    + to : LocalDate
+    + days : Set<DayOfWeek>
+    + opensAt : LocalTime
+    + closesAt : LocalTime
+    + isOfferedOn(visitDay) : boolean
+    + fits(duration) : boolean
+    + check(visitDate, start, duration) : List<String>
+  }
 }
 
-class Version <<record>> {
-  + number : int
-  + name : String
-  + duration : Duration
-  + price : BigDecimal
-  + features : List<FeatureType>
-  + {static} first(...) : Version
-  + withPrice(newPrice : BigDecimal) : Version
-  + validateChoice(chosen : Map<String,String>) : void
+package "Grupa i wymagania" {
+  class VisitorGroup <<record>> {
+    + participants : List<Participant>
+    + maxDailyTime : Duration
+    + size() / youngestAge() / hasAdult()
+    + canSpend(time) : boolean
+  }
+
+  class Participant <<record>> {
+    + age : int
+    + heightCm : Integer
+    + needs : Set<Need>
+  }
+
+  enum Need {
+    WHEELCHAIR
+    LIMITED_MOBILITY
+    BLIND
+    DEAF
+  }
+
+  interface Requirement <<sealed>> {
+    + check(group) : Optional<String>
+    + describe() : String
+  }
+  class MinAge
+  class MaxAge
+  class MinHeight
+  class GroupSize
+  class NotAdaptedFor
+  class AdultSupervision
 }
 
-class FeatureType <<FeatureType>> {
-  + name : String
-  + allowedValues : Set<String>
-  + allows(value : String) : boolean
+package "Relacje" {
+  class AttractionRelations {
+    - relations : Set<AttractionRelation>
+    + add(from, to, type, nameOf)
+    + remove(from, to, type)
+    + allRequiredBy(id) : Set<AttractionId>
+    + checkSelection(ids, nameOf) : List<String>
+    + recommendationsFor(ids)
+  }
+
+  class AttractionRelation <<record>> {
+    + from : AttractionId
+    + to : AttractionId
+    + type : RelationType
+    + normalized()
+  }
+
+  enum RelationType {
+    REQUIRES (asymetryczna)
+    EXCLUDES (symetryczna)
+    COMPLEMENTS (symetryczna)
+    + symmetric : boolean
+    + label / inverseLabel
+  }
 }
 
-class SalesPeriod <<record>> {
-  + from : LocalDate
-  + to : LocalDate
-  + contains(day : LocalDate) : boolean
+package "Pakiety i zakup" {
+  class TourPackage <<PackageType>> {
+    - id : PackageId
+    - name : String
+    - discountPercent : BigDecimal
+    - groups : List<ComponentGroup>
+    + checkSelection(ids, nameOf) : List<String>
+    + consistencyProblems(relations, nameOf)
+  }
+
+  class ComponentGroup <<record>> {
+    + name : String
+    + options : List<AttractionId>
+    + min : int
+    + max : int
+  }
+
+  class Trip {
+    + {static} buy(items, group, purchaseDate, relations, nameOf, package) : TripSnapshot
+    ~ {static} checkSchedule(snapshots, group) : List<String>
+  }
+
+  class TripItem <<record>> {
+    attraction, versionSeen, features,
+    visitDate, startTime
+  }
+
+  class Snapshot <<ProductInstance>> {
+    + attractionId : AttractionId
+    + version : int
+    + name : String
+    + unitPrice / totalPrice : BigDecimal
+    + participants : int
+    + boughtOn / visitDate : LocalDate
+    + startTime : LocalTime
+    + duration : Duration
+  }
+
+  class TripSnapshot <<PackageInstance>> {
+    + packageId : PackageId
+    + items : List<Snapshot>
+    + subtotal / discountPercent / total
+  }
 }
 
-enum Status {
-  DRAFT
-  ACTIVE
-  WITHDRAWN
+class BusinessRuleException <<exception>> {
+  + violations : List<String>
 }
 
-class Snapshot <<ProductInstance>> {
-  + attractionId : AttractionId
-  + version : int
-  + name : String
-  + price : BigDecimal
-  + chosenFeatures : Map<String,String>
-  + boughtOn : LocalDate
-}
+Attraction "1" *-- "1" AttractionId
+Attraction "1" *-- "1" VersionTree
+VersionTree "1" *-- "1..*" Version : węzły
+Version "0..*" --> "0..1" Version : parent
+Version ..> VersionChanges : derive
+Version "1" *-- "*" FeatureType
+Version "1" *-- "*" Requirement
+Attraction --> Status
+Attraction --> SalesPeriod : kiedy kupić
+Attraction --> OfferingPeriod : kiedy się odbywa
 
-class BusinessRuleException <<exception>>
+Requirement <|.. MinAge
+Requirement <|.. MaxAge
+Requirement <|.. MinHeight
+Requirement <|.. GroupSize
+Requirement <|.. NotAdaptedFor
+Requirement <|.. AdultSupervision
+Requirement ..> VisitorGroup : sprawdza
+VisitorGroup "1" *-- "1..*" Participant
+Participant --> "*" Need
+NotAdaptedFor --> "1..*" Need
 
-Attraction "1" *-- "1" AttractionId : tożsamość
-Attraction "1" *-- "1..*" Version : wersje
-Attraction --> "1" Status
-Attraction --> "1" SalesPeriod
-Version "1" *-- "*" FeatureType : cechy
+AttractionRelations "1" *-- "*" AttractionRelation
+AttractionRelation --> RelationType
+AttractionRelation --> "2" AttractionId
+
+TourPackage "1" *-- "1..*" ComponentGroup
+ComponentGroup --> "1..*" AttractionId : opcje
+Trip ..> TripItem
+Trip ..> TourPackage
+Trip ..> AttractionRelations
+Trip ..> Attraction : buy()
+Trip ..> TripSnapshot : <<create>>
 Attraction ..> Snapshot : <<create>>
-Snapshot --> "1" AttractionId : wskazuje typ
+TripSnapshot "1" *-- "1..*" Snapshot
+Snapshot --> AttractionId : wskazuje typ
 Attraction ..> BusinessRuleException : <<throws>>
-Version ..> BusinessRuleException : <<throws>>
 
-note bottom of Version
-  Niezmienna. Zmiana ceny
-  tworzy nową wersję.
+note right of VersionTree
+  Drzewo, nie lista: każda wersja
+  (poza 1) ma rodzica o mniejszym
+  numerze. Jedna wersja jest bieżąca.
 end note
 
-note bottom of Snapshot
-  "Paragon": kopia danych
-  z chwili zakupu.
+note bottom of RelationType
+  REQUIRES: kolacja wymaga kopalni,
+  ale kopalnia nie wymaga kolacji.
+end note
+
+note bottom of OfferingPeriod
+  czas trwania (Version.duration)
+  ≠ okres oferowania (data wizyty)
+  ≠ okres sprzedaży (data zakupu)
 end note
 @enduml
